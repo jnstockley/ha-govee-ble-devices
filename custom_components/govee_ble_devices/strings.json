@@ -11,10 +11,49 @@
       "confirm": {
         "title": "Add {name}?",
         "description": "This device will be added using the local Bluetooth adapter."
+      },
+      "scene_account": {
+        "title": "Personal DIY scenes (optional)",
+        "description": "Leave this form blank and submit to finish setup. To sync personal DIY scenes, enter your Govee Home email and password, a Developer API key, or both.",
+        "data": {
+          "api_key": "Govee Developer API key",
+          "email": "Govee Home email",
+          "password": "Govee Home password"
+        },
+        "data_description": {
+          "api_key": "Optional. Lists personal DIY preset names and cloud IDs.",
+          "email": "Optional. Enter your Govee Home email and password to sync playable DIY scenes."
+        }
+      },
+      "cloud_device": {
+        "title": "Choose the matching Govee light",
+        "description": "Select the H702A in your Govee account that matches this Bluetooth device. Leave the selection blank and submit to finish without linking an account.",
+        "data": {
+          "govee_device_id": "Govee account device"
+        }
+      },
+      "account_verify": {
+        "title": "Verify your Govee Home account",
+        "description": "Enter the verification code Govee sent to your email.",
+        "data": {
+          "code": "Verification code"
+        }
+      },
+      "account_devices": {
+        "title": "Load Govee Home devices",
+        "description": "Submit to try loading your lights again."
       }
     },
     "error": {
-      "device_missing": "The device is no longer available. Try again."
+      "device_missing": "The device is no longer available. Try again.",
+      "cloud_devices_unavailable": "Could not load devices from Govee. Check your credentials or clear them to continue without personal DIY scenes.",
+      "no_cloud_h702a": "Govee returned no H702A lights for these credentials. Check the account or clear the credentials to continue without personal DIY scenes.",
+      "cloud_device_missing": "Select an H702A from the device list.",
+      "account_login_failed": "Govee Home sign-in failed. Check your credentials and try again.",
+      "verification_failed": "Govee could not send a verification code. Try signing in again.",
+      "invalid_verification_code": "Enter a valid verification code from Govee.",
+      "email_required": "Enter your Govee Home email.",
+      "password_required": "Enter your Govee Home password."
     },
     "abort": {
       "already_configured": "This device is already configured.",
@@ -28,12 +67,53 @@
         "title": "Device settings",
         "description": "Choose how often this device is read over Bluetooth (5–3600 seconds). Shorter intervals increase Bluetooth activity and battery use. Connection and read time can extend the time between updates. Saving a changed interval reloads this device's integration entry.",
         "data": {
-          "poll_interval": "Polling interval"
+          "poll_interval": "Polling interval",
+          "scene_sync": "Sync scene catalogs",
+          "scene_poll_interval": "Scene refresh interval",
+          "api_key": "Govee Developer API key",
+          "choose_account_device": "Choose a different Govee light",
+          "disconnect_account": "Disconnect Govee Home",
+          "email": "Govee Home email",
+          "password": "Govee Home password"
+        },
+        "data_description": {
+          "scene_sync": "Fetch built-in scenes without credentials. Enabled by default. Add credentials to include personal DIY presets.",
+          "scene_poll_interval": "Enter 5–10,080 minutes between requests. The default is 1,440 minutes (24 hours).",
+          "api_key": "Optional. Lists personal DIY preset names and cloud IDs.",
+          "disconnect_account": "Remove the signed-in Govee Home session from this device.",
+          "email": "Enter your Govee Home email and password to sign in. Leave both blank to keep your current session."
         }
+      },
+      "cloud_device": {
+        "title": "Choose the matching Govee light",
+        "description": "Select the H702A in your Govee account that matches this Bluetooth device.",
+        "data": {
+          "govee_device_id": "Govee account device"
+        }
+      },
+      "account_verify": {
+        "title": "Verify your Govee Home account",
+        "description": "Enter the verification code Govee sent to your email.",
+        "data": {
+          "code": "Verification code"
+        }
+      },
+      "account_devices": {
+        "title": "Load Govee Home devices",
+        "description": "Submit to try loading your lights again."
       }
     },
     "error": {
-      "invalid_poll_interval": "Enter a whole number of seconds from 5 to 3600."
+      "invalid_poll_interval": "Enter a whole number of seconds from 5 to 3600.",
+      "invalid_scene_interval": "Enter a whole number of minutes from 5 to 10,080.",
+      "cloud_devices_unavailable": "Could not load devices from Govee. Check your credentials or clear them to continue without personal DIY scenes.",
+      "no_cloud_h702a": "Govee returned no H702A lights for these credentials. Check the account or clear the credentials to continue without personal DIY scenes.",
+      "cloud_device_missing": "Select an H702A from the device list.",
+      "account_login_failed": "Govee Home sign-in failed. Check your credentials and try again.",
+      "verification_failed": "Govee could not send a verification code. Try signing in again.",
+      "invalid_verification_code": "Enter a valid verification code from Govee.",
+      "email_required": "Enter your Govee Home email.",
+      "password_required": "Enter your Govee Home password."
     }
   },
   "entity": {
@@ -49,6 +129,9 @@
       },
       "filter_life": {
         "name": "Filter life"
+      },
+      "account_token_expiry": {
+        "name": "Govee Home token expiry"
       }
     },
     "fan": {
@@ -62,6 +145,15 @@
       },
       "custom_oscillation": {
         "name": "Custom block {block} oscillation"
+      },
+      "timer_slots_enabled": {
+        "name": "Timer {slot}"
+      },
+      "sleep_settings_enabled": {
+        "name": "Sleep transition"
+      },
+      "wake_settings_enabled": {
+        "name": "Wake transition"
       }
     },
     "button": {
@@ -70,6 +162,9 @@
       },
       "apply_custom": {
         "name": "Apply custom mode"
+      },
+      "refresh_scenes": {
+        "name": "Refresh scene catalogs"
       }
     },
     "number": {
@@ -78,6 +173,33 @@
       },
       "custom_duration": {
         "name": "Custom block {block} duration"
+      },
+      "timer_slots_action_flags": {
+        "name": "Timer {slot} action flags"
+      },
+      "timer_slots_repeat_mask": {
+        "name": "Timer {slot} repeat mask"
+      },
+      "sleep_settings_duration_minutes": {
+        "name": "Sleep duration"
+      },
+      "sleep_settings_start_brightness_percent": {
+        "name": "Sleep start brightness"
+      },
+      "wake_settings_duration_minutes": {
+        "name": "Wake duration"
+      },
+      "wake_settings_end_brightness_percent": {
+        "name": "Wake end brightness"
+      },
+      "wake_settings_repeat_mask": {
+        "name": "Wake repeat mask"
+      },
+      "bulb_brightness": {
+        "name": "Bulb {bulb} brightness"
+      },
+      "rhythm_sensitivity": {
+        "name": "Rhythm sensitivity"
       }
     },
     "select": {
@@ -88,6 +210,40 @@
           "low": "Low",
           "high": "High"
         }
+      },
+      "power_memory": {
+        "name": "Power memory mode",
+        "state": {
+          "mode_0": "Restore previous state",
+          "mode_1": "Stay on",
+          "mode_2": "Stay off"
+        }
+      },
+      "wave_speed": {
+        "name": "Apply Wave speed",
+        "state": {
+          "slow": "Slow",
+          "normal": "Normal",
+          "fast": "Fast"
+        }
+      }
+    },
+    "time": {
+      "timer_slots_time": {
+        "name": "Timer {slot} time"
+      },
+      "wake_settings_time": {
+        "name": "Wake time"
+      }
+    },
+    "text": {
+      "bulb_color": {
+        "name": "Bulb {bulb} RGB color"
+      }
+    },
+    "light": {
+      "bulb_light": {
+        "name": "Bulb {bulb}"
       }
     }
   }

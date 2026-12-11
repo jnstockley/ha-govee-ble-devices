@@ -1,6 +1,6 @@
 # Govee BLE Devices for Home Assistant
 
-A local Bluetooth custom integration using [`govee-ble-client`](https://github.com/jnstockley/govee_ble_client). Home Assistant owns discovery and Bluetooth adapters; the client supplies model-specific GATT communication. No Govee cloud account is needed.
+A local Bluetooth custom integration using [`govee-ble-client`](https://github.com/jnstockley/govee_ble_client). Home Assistant owns discovery and Bluetooth adapters; the client supplies model-specific GATT communication. Local Bluetooth controls run without a Govee cloud account.
 
 ## Supported devices
 
@@ -22,6 +22,71 @@ The matrix lists the features exposed in Home Assistant by this integration. **�
 | Reset filter life button | — | — | Yes |
 
 \* The fan's Custom preset reads and reapplies the schedule already stored on the device. To edit it in HA, use the block controls and **Apply custom mode** as described below. H7102 preserves unknown fields and untouched bytes. H7126 rejects schedules whose marker, modes, or durations cannot be preserved by the client's writer. If reading or preserving the saved settings fails, no controls are sent.
+
+### H702A outdoor string lights
+
+The H702A light controls whole-string power, brightness, RGB and white color
+from 2700 to 6500 K. The controller accepts 100 K steps and reports the RGB
+tint during status reads on the tested firmware. Home Assistant displays that
+observed tint when the controller omits the Kelvin value.
+
+- **Effects** include Rainbow, Rhythm and Sway with no network setup. Use
+  **Rhythm sensitivity** to start Rhythm at a specific sensitivity. With the
+  catalog available, **Apply Wave speed** runs Wave at the selected speed.
+  The controller reports Wave as active and omits its speed.
+- **Individual bulbs** have light entities with RGB and brightness. They are
+  disabled by default. Enable the bulbs you want to control on the device page.
+  Turning one off sets it to black and saves its color. Turning it back on
+  restores that color, or uses white if the bulb has no saved color. Turning a bulb on while
+  the string is off powers the whole string, so other bulbs with saved colors
+  may also light up. A bulb color change switches the string to solid color.
+  During an effect, individual bulb states are unknown. The upgrade disables
+  bulb lights already registered on older entries. It hides enabled legacy
+  brightness and RGB hex controls so existing automations can still use them.
+- **Device timers** expose four slots with an enable switch, local time,
+  action flags and a repeat mask. The latter two use raw codes (0–127 for
+  action flags and 0–255 for repeat masks). Edits preserve untouched values.
+- **Sleep** and **Wake** expose their switches, brightness and duration.
+  Wake also exposes local time and its raw repeat mask. Editing either
+  transition uses the beta's default-light format, which clears its custom
+  transition color. **Power memory mode** controls what happens when power
+  returns. Choose **Restore previous state**, **Stay on**, or **Stay off**.
+
+#### Configure scene updates
+
+Home Assistant fetches the built-in Govee catalog by default, without credentials.
+To disable it or change the schedule, open the H702A integration entry and
+choose **Configure**. Set **Scene refresh interval** to a whole number of
+minutes from 5 to 10,080. It starts at 1,440 minutes (24 hours).
+Press **Refresh scene catalogs** to fetch immediately, including when the
+lights are out of Bluetooth range. Home Assistant saves the last successful
+catalog from each API and loads it after a restart. Once a catalog has synced,
+its effects remain usable over Bluetooth during an API outage or when scene
+sync is turned off. Personal DIY data is scoped to the linked account session
+and device and stays available when its tokens rotate.
+
+The H702A setup flow offers an optional **Personal DIY scenes** step. Leave
+it blank and submit to finish setup. To sync playable personal DIY scenes, enter
+your Govee Home email and password, complete email verification if prompted, and
+select the matching H702A. On an existing entry, enter your email and password
+under **Configure**. The Developer API key is optional.
+
+Home Assistant saves the issued tokens and expiry. For sessions with a refresh
+token, it starts renewal one hour before expiry and retries every five minutes
+if a refresh fails. Enable the
+disabled **Govee Home token expiry** diagnostic sensor on the device page to
+watch its timestamp advance after renewal. If Govee stops accepting the saved
+session, sign in again under **Configure**.
+
+- A **Govee Developer API key** can find the matching light and sync DIY metadata.
+- **Govee Home sign-in** syncs names and animation data. Presets in the verified
+  short account format appear as **DIY: …** effects on the light. Choosing one
+  uploads and applies it over Bluetooth.
+
+Every command that changes a device setting or activates an effect goes over
+Bluetooth. Govee cloud requests handle account authentication, device lists,
+and scene catalogs.
+Both configured catalog endpoints refresh independently.
 
 ### Editing custom blocks
 
@@ -62,7 +127,7 @@ still required on each model and firmware; offline tests simulate the radio.
 3. Open **Govee BLE Devices** in HACS and select **Download**. For prerelease versions, enable prereleases for this repository or select the version explicitly. Restart Home Assistant after the download.
 4. In **Settings → Devices & services → Add integration**, search for **Govee BLE Devices** and select a discovered device. Repeat for each additional device, including devices of the same model.
 
-Home Assistant Core 2026.6.0 or newer is required for the on-demand Bluetooth discovery API. The device must be advertising within range of a Home Assistant Bluetooth adapter or a connectable Bluetooth proxy. Passive-only proxies cannot establish the GATT connections these models require. Home Assistant must be able to install `govee-ble-client==1.0.1` from PyPI.
+Home Assistant Core 2026.6.0 or newer is required for the on-demand Bluetooth discovery API. The device must be advertising within range of a Home Assistant Bluetooth adapter or a connectable Bluetooth proxy. Passive-only proxies cannot establish the GATT connections these models require. Home Assistant must be able to install `govee-ble-client==1.1.0b3` from PyPI.
 
 HACS tracks the repository and exposes an update entity in Home Assistant. When a newer release is available, install it through the HACS update entity or HACS dashboard, then restart Home Assistant to load the new Python code. Prerelease updates are shown when prereleases are enabled for this repository. HACS handles future integration file downloads; no manual copying is needed. [HACS update entity documentation](https://www.hacs.xyz/docs/use/entities/update/)
 
@@ -113,7 +178,7 @@ requests. Remove the customization once your HACS version supports local brands.
 
 The integration polls every 90 seconds by default. To change one device's interval, open **Settings → Devices & services → Govee BLE Devices**, select the configure/options gear for that device's integration entry, and set **Polling interval** to a whole number from **5 to 3600 seconds**. Each device has its own saved interval; existing entries stay at 90 seconds until changed. Saving a changed interval reloads only that entry, with no Home Assistant restart required. This is an integration setting and does not create an entity. Shorter intervals help pick up changes made through the mobile app or physical controls sooner, but increase Bluetooth activity and battery use, especially for the H5179 sensor. The interval is a scheduling setting, not a guarantee of update latency: connection, read, and cleanup time also contribute.
 
-Polling uses brief connections, freeing adapter/proxy slots between transactions. Home Assistant owns discovery, adapter routing, and connection admission. Each session resolves a fresh connectable device and uses Home Assistant's BLE retry connector through the client's public connection API, with model service filtering, a 45-second overall GATT setup budget, and 10-second operation/cleanup budgets. H7102 encryption has a separate eight-second handshake budget. Cleanup can extend elapsed time beyond a setup or response deadline.
+Polling uses brief connections, freeing adapter/proxy slots between transactions. Home Assistant owns discovery, adapter routing, and connection admission. Each session resolves a fresh connectable device and uses Home Assistant's BLE retry connector through the client's public connection API, with model service filtering, a 45-second overall GATT setup budget, and 10-second operation/cleanup budgets. H702A and H7102 encryption each have a separate eight-second handshake budget. Cleanup can extend elapsed time beyond a setup or response deadline.
 
 Query writes and response collection share a four-second budget after setup. Complete reads return as soon as the expected fields arrive; missing fields can use the remaining budget. Invalid frames are ignored, duplicate replies do not complete a snapshot, and plain-device notification buffers are capped at 64 frames. Overflow or disconnect fails the transaction. H7126 saved gear replies establish active mode only when the mode-category reply confirms gear mode.
 
@@ -288,6 +353,11 @@ Offline tests cannot establish RF latency, battery life, proxy compatibility, or
 | Repeated controls and readback | Observed settings replace provisional values; uncertain controls are not replayed |
 | Unload during setup or writes | No surviving verification/receiver tasks or occupied connection slots |
 | Long-duration sensor run | Five-minute field freshness and acceptable battery behavior |
+
+For H702A, verify the whole-string light and one bulb, record and restore a
+disabled timer and the power-memory setting, and exercise a built-in and an
+account DIY effect. Verify DIY playback after reconnecting and restore the
+starting effect. Check a catalog refresh with the controller out of range.
 
 Record GATT setup, encrypted setup, and query-to-matching-reply p50/p95 separately, along with failure/recovery counts, notification overflows, and remaining tasks/slots after unload. Repeat representative checks on the deployed x86 or ARM64 host. This change has no hardware certification implied by its offline tests.
 

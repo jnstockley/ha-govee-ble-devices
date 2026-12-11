@@ -10,6 +10,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import GoveeBLECoordinator
 from .entity import GoveeBLECustomEntity
+from .light_settings import (
+    H702ABulbBrightness,
+    H702ARhythmSensitivity,
+    H702AScheduleNumber,
+    add_bulbs,
+)
 
 
 async def async_setup_entry(
@@ -17,6 +23,27 @@ async def async_setup_entry(
 ) -> None:
     """Add editable numbers only for models with custom schedules."""
     coordinator: GoveeBLECoordinator = entry.runtime_data
+    if coordinator.model == "H702A":
+        entities: list[NumberEntity] = [
+            H702ARhythmSensitivity(coordinator),
+            *(
+                H702AScheduleNumber(coordinator, "timer_slots", field, slot)
+                for slot in range(4)
+                for field in ("action_flags", "repeat_mask")
+            ),
+            H702AScheduleNumber(coordinator, "sleep_settings", "duration_minutes"),
+            H702AScheduleNumber(
+                coordinator, "sleep_settings", "start_brightness_percent"
+            ),
+            H702AScheduleNumber(coordinator, "wake_settings", "duration_minutes"),
+            H702AScheduleNumber(coordinator, "wake_settings", "end_brightness_percent"),
+            H702AScheduleNumber(coordinator, "wake_settings", "repeat_mask"),
+        ]
+        async_add_entities(entities)
+        add_bulbs(
+            coordinator, async_add_entities, H702ABulbBrightness, legacy_domain="number"
+        )
+        return
     if coordinator.custom_editor is None:
         return
     fields = ("speed", "duration") if coordinator.model == "H7102" else ("duration",)

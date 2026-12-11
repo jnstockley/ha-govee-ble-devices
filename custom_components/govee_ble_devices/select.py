@@ -9,6 +9,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import GoveeBLECoordinator
 from .entity import GoveeBLECustomEntity
+from .light_settings import H702APowerMemory, H702AWaveSpeed
 
 
 async def async_setup_entry(
@@ -16,6 +17,9 @@ async def async_setup_entry(
 ) -> None:
     """Add a mode selector for each purifier block."""
     coordinator: GoveeBLECoordinator = entry.runtime_data
+    if coordinator.model == "H702A":
+        async_add_entities([H702APowerMemory(coordinator), H702AWaveSpeed(coordinator)])
+        return
     if coordinator.model == "H7126" and coordinator.custom_editor is not None:
         async_add_entities(
             [GoveeBLECustomMode(coordinator, block) for block in range(3)]
