@@ -7,16 +7,20 @@ import logging
 from collections import deque
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from govee_ble_client import (
     GattConnection,
+    H702AClient,
+    H702AMusicMode,
+    H702AProfile,
+    H702AState,
     H5179Profile,
     H7102Client,
     H7102Profile,
@@ -31,11 +35,12 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .connection import ProfileGattConnection
+from .connection import H702ASettingsClient, ProfileGattConnection
 from .const import CONF_MODEL
 from .custom_schedule import CustomScheduleEditor, FieldValue
 from .notifications import NotificationBuffer, Readings
 from .polling import poll_interval_seconds
+from .scenes import H702ASceneCatalog
 
 _LOGGER = logging.getLogger(__name__)
 MAX_AGE = 300.0
@@ -49,7 +54,7 @@ class _Session:
     """Retain every resource until its teardown has succeeded."""
 
     connection: GattConnection | None = None
-    encrypted: H7102Client | None = None
+    encrypted: H702AClient | H7102Client | None = None
     partial_client: Any = None
 
 
@@ -91,6 +96,8 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._verify_task: asyncio.Task | None = None
         self._shutdown_lock = asyncio.Lock()
         self._pending_speed: _SpeedBatch | None = None
+        self.last_bulb_colors: dict[int, tuple[int, int, int]] = {}
+        self.scenes = H702ASceneCatalog(hass, entry) if self.model == "H702A" else None
         self.custom_editor = (
             CustomScheduleEditor(hass, entry.entry_id, self.model)
             if self.model in ("H7102", "H7126")
@@ -178,7 +185,7 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @asynccontextmanager
     async def _session(
         self,
-    ) -> AsyncIterator[tuple[GattConnection, H7102Client | None]]:
+    ) -> AsyncIterator[tuple[GattConnection, H702AClient | H7102Client | None]]:
         """Use public client hooks without bypassing transport lifecycle tracking."""
         for pending in list(self._sessions):
             await self._cleanup(pending)
@@ -219,6 +226,7 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         profile = {
             "H5179": H5179Profile,
+            "H702A": H702AProfile,
             "H7102": H7102Profile,
             "H7126": H7126Profile,
         }[self.model]
@@ -233,8 +241,11 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             with self._timing("gatt_setup"):
                 await connection.connect()
-            if self.model == "H7102":
-                session.encrypted = H7102Client(connection)
+            encrypted_type = {"H702A": H702ASettingsClient, "H7102": H7102Client}.get(
+                self.model
+            )
+            if encrypted_type is not None:
+                session.encrypted = encrypted_type(connection)
                 with self._timing("encrypted_setup"):
                     await session.encrypted.connect()
             yield connection, session.encrypted
@@ -295,6 +306,8 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._shutdown_lock:
             self._closing = True
             await super().async_shutdown()
+            if self.scenes is not None:
+                await self.scenes.async_stop()
             tasks = set(self._operations)
             if self._verify_task is not None:
                 tasks.add(self._verify_task)
@@ -357,7 +370,9 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._session() as (connection, client):
             started = monotonic()
             deadline = started + RESPONSE_TIMEOUT
-            if client is not None:
+            if self.model == "H702A":
+                await self._read_h702a(cast(H702AClient, client), values)
+            elif client is not None:
                 await self._read_h7102(client, values, deadline)
             else:
                 profile = H5179Profile() if self.model == "H5179" else H7126Profile()
@@ -390,6 +405,24 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 len(values),
             )
         return values
+
+    async def _read_h702a(self, client: H702AClient, values: Readings) -> None:
+        """Collect a new encrypted status snapshot and the power-memory setting."""
+        state = await client.read_state()
+        power = state.power_state
+        if power is None:
+            power = await client.read_power()
+            state = replace(state, power_state=power)
+        self._remember_bulb_colors(state)
+        received = monotonic()
+        values.observe("light_state", state, received)
+        values.observe("power_state", power, received)
+        try:
+            memory = await client.read_power_memory_mode()
+        except (BleakError, GoveeBLEError, OSError, TimeoutError, ValueError):
+            _LOGGER.debug("H702A power-memory observation unavailable")
+        else:
+            values.observe("power_memory_mode", memory, monotonic())
 
     async def _read_h7102(self, client, values: Readings, deadline: float) -> None:
         async with asyncio.timeout_at(deadline):
@@ -711,7 +744,23 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     target = batch.targets[next(reversed(batch.targets))]
                     commands = [("set_fan_speed", (target,))]
                 with self._timing("controls", "control"):
-                    if client is not None:
+                    if self.model == "H702A":
+                        for command, args in commands:
+                            if command == "edit_h702a_setting":
+                                await self._edit_h702a_setting(
+                                    cast(H702AClient, client), *args
+                                )
+                            elif command == "edit_h702a_bulb":
+                                await self._edit_h702a_bulb(
+                                    cast(H702AClient, client), *args
+                                )
+                            elif command == "set_h702a_rhythm_sensitivity":
+                                await cast(H702AClient, client).set_music_mode(
+                                    H702AMusicMode.RHYTHM, sensitivity=args[0]
+                                )
+                            else:
+                                await getattr(client, command)(*args)
+                    elif client is not None:
                         custom_command = ("set_work_mode", (H7102WorkMode.CUSTOM,))
                         custom = None
                         if custom_command in commands:
@@ -760,13 +809,87 @@ class GoveeBLECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Request observations; never replay the control automatically.
             self._schedule_verification()
             raise UpdateFailed("Could not send Govee BLE command") from err
-        updates = self._command_updates(commands)
+        updates = {} if self.model == "H702A" else self._command_updates(commands)
         if updates:
             # Preserve observed ages and availability; a write cannot revive
             # an unavailable device or establish a fresh observation.
             self.data = {**(self.data or {}), **updates}
             self.async_update_listeners()
         self._schedule_verification()
+
+    def _remember_bulb_colors(self, state: H702AState) -> None:
+        for index, bulb in enumerate(state.bulbs or ()):
+            if any(bulb.rgb):
+                self.last_bulb_colors[index] = bulb.rgb
+
+    async def _edit_h702a_bulb(
+        self,
+        client: H702AClient,
+        index: int,
+        turn_on: bool,
+        rgb: tuple[int, int, int] | None,
+        percent: int | None,
+    ) -> None:
+        """Apply the bulb change against a fresh snapshot in the same session."""
+        state = await client.read_state()
+        if state.bulbs is None or not 0 <= index < len(state.bulbs):
+            raise UpdateFailed("The selected H702A bulb did not report its state")
+        self._remember_bulb_colors(state)
+        power = (
+            state.power_state
+            if state.power_state is not None
+            else await client.read_power()
+        )
+        if not turn_on:
+            if power and (state.mode_code != 0x15 or any(state.bulbs[index].rgb)):
+                await client.set_bulbs_rgb((index,), 0, 0, 0)
+            return
+        if not power:
+            await client.set_power(True)
+        if rgb is None:
+            rgb = self.last_bulb_colors.get(index, (255, 255, 255))
+        if state.mode_code != 0x15 or rgb != state.bulbs[index].rgb:
+            await client.set_bulbs_rgb((index,), *rgb)
+        if percent is not None:
+            await client.set_bulbs_brightness((index,), percent)
+
+    async def _edit_h702a_setting(
+        self, client: H702AClient, group: str, changes: dict[str, Any], slot: int | None
+    ) -> None:
+        """Read and modify settings in one serialized session."""
+        if slot is not None:
+            current = (await client.read_timer_slots())[slot]
+            if "enabled" in changes:
+                enabled = changes["enabled"]
+                changes = {
+                    "flags": current.flags | 0x80 if enabled else current.flags & 0x7F
+                }
+            elif "action_flags" in changes:
+                changes = {"flags": (current.flags & 0x80) | changes["action_flags"]}
+            await client.set_timer_slot(slot, replace(current, **changes))
+        elif group == "sleep_settings":
+            sleep = await client.read_sleep_settings()
+            settings = {
+                "enabled": sleep.enable_code == 1,
+                "start_brightness_percent": sleep.start_brightness_percent or 100,
+                "duration_minutes": sleep.duration_minutes or 15,
+                **changes,
+            }
+            await client.set_sleep(**settings)
+        elif group == "wake_settings":
+            wake = await client.read_wake_settings()
+            settings = {
+                "enabled": wake.enable_code == 1,
+                "end_brightness_percent": wake.end_brightness_percent or 100,
+                "duration_minutes": wake.duration_minutes or 15,
+                "hour": wake.hour,
+                "minute": wake.minute,
+                "repeat_mask": wake.repeat_mask,
+                **changes,
+            }
+            await client.set_wake(**settings)
+        else:
+            raise ValueError("Unknown H702A setting")
 
     async def _saved_h7102_custom(self, client: H7102Client) -> bytes:
         """Read the saved block before any controls, preserving unknown fields."""

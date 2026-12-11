@@ -22,6 +22,9 @@
       },
       "apply_custom": {
         "default": "mdi:content-save-check"
+      },
+      "refresh_scenes": {
+        "default": "mdi:refresh"
       }
     },
     "number": {

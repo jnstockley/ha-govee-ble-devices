@@ -5,14 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from govee_ble_client import build_packet
-from homeassistant.config_entries import ConfigEntries, ConfigEntryState
+from govee_ble_client import H702AState, build_packet
+from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components import govee_ble_devices as component
+from custom_components.govee_ble_devices import number, text
 from custom_components.govee_ble_devices.const import DOMAIN
 from custom_components.govee_ble_devices.custom_schedule import CustomScheduleEditor
 
@@ -196,3 +197,84 @@ async def test_custom_draft_loads_before_platforms_and_is_removed_with_entry(
     finally:
         if hasattr(entry, "runtime_data"):
             await entry.runtime_data.async_shutdown()
+
+
+async def test_h702a_migration_disables_lights_and_retires_unused_bulb_controls(
+    coordinator,
+):
+    hass = coordinator.hass
+    hass.config_entries = ConfigEntries(hass, {})
+    await hass.config_entries.async_initialize()
+    dr.async_setup(hass)
+    await dr.async_load(hass)
+    await er.async_load(hass)
+    entry = ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Test H702A",
+        data={"address": coordinator.address, "model": "H702A"},
+        options={},
+        unique_id=coordinator.address,
+        source="user",
+        discovery_keys={},
+        subentries_data=(),
+    )
+    hass.config_entries._entries[entry.entry_id] = entry
+    registry = er.async_get(hass)
+
+    def register(domain, key, **kwargs):
+        return registry.async_get_or_create(
+            domain, DOMAIN, f"{coordinator.address}_{key}", config_entry=entry, **kwargs
+        ).entity_id
+
+    whole = register("light", "light")
+    bulb = register("light", "bulb_1_light")
+    user_disabled = register(
+        "light", "bulb_2_light", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    active = register("number", "bulb_1_brightness")
+    old_number = register(
+        "number", "bulb_2_brightness", disabled_by=er.RegistryEntryDisabler.INTEGRATION
+    )
+    old_text = register(
+        "text", "bulb_1_color", disabled_by=er.RegistryEntryDisabler.INTEGRATION
+    )
+    diy_catalog = register("sensor", "diy_catalog")
+    expiry = register("sensor", "account_token_expiry")
+    assert await component.async_migrate_entry(hass, entry)
+    assert entry.minor_version == 3
+    assert registry.async_get(whole).disabled_by is None
+    assert registry.async_get(bulb).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert (
+        registry.async_get(user_disabled).disabled_by is er.RegistryEntryDisabler.USER
+    )
+    assert registry.async_get(active).hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert registry.async_get(active).disabled_by is None
+    assert registry.async_get(old_number) is None
+    assert registry.async_get(old_text) is None
+    assert registry.async_get(diy_catalog) is None
+    assert registry.async_get(expiry) is not None
+
+    registry.async_update_entity(bulb, disabled_by=None)
+    diy_catalog = register("sensor", "diy_catalog")
+    hass.config_entries.async_update_entry(entry, minor_version=2)
+    assert await component.async_migrate_entry(hass, entry)
+    assert entry.minor_version == 3
+    assert registry.async_get(diy_catalog) is None
+    assert registry.async_get(bulb).disabled_by is None
+
+    coordinator.model = "H702A"
+    coordinator.config_entry = entry
+    coordinator.data = {"light_state": H702AState(bulb_count=2)}
+    entry.runtime_data = coordinator
+    registered = []
+    await number.async_setup_entry(hass, entry, registered.extend)
+    assert [
+        entity.unique_id
+        for entity in registered
+        if entity.translation_key == "bulb_brightness"
+    ] == [registry.async_get(active).unique_id]
+    registered.clear()
+    await text.async_setup_entry(hass, entry, registered.extend)
+    assert registered == []

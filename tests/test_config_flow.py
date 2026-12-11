@@ -6,11 +6,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from bleak.backends.device import BLEDevice
+from govee_ble_client.account import GoveeAccountCredentials
+from govee_ble_client.exceptions import GoveeVerificationRequiredError
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import ble_device_matches
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from custom_components.govee_ble_devices import config_flow
 from custom_components.govee_ble_devices.config_flow import GoveeBLEConfigFlow
 from custom_components.govee_ble_devices.const import DOMAIN
 
@@ -21,6 +24,9 @@ from custom_components.govee_ble_devices.const import DOMAIN
         "Govee_H5179_ABCD",
         "GV5179_ABCD",
         "GVH5179_ABCD",
+        "GVH702A_ABCD",
+        "H702A_ABCD",
+        "ihoment_H702A_ABCD",
         "GVH7102_ABCD",
         "GVH7126_ABCD",
         "H5179_ABCD",
@@ -237,3 +243,112 @@ async def test_picker_still_excludes_unsupported_and_nonconnectable_devices(
 
     assert result["type"] == "abort"
     assert result["reason"] == "no_devices_found"
+
+
+@pytest.mark.parametrize("source", ["user", "bluetooth"])
+async def test_h702a_setup_can_finish_with_blank_account_fields(
+    flow, scanner, monkeypatch, source
+):
+    lookup = AsyncMock()
+    monkeypatch.setattr(config_flow, "async_find_h702a_devices", lookup)
+    info = advertisement("AA:BB:CC:DD:EE:01", name="Govee_H702A_ABCD")
+    flow.context = {"source": source}
+    if source == "user":
+        scanner.append(info)
+        confirm = await flow.async_step_user({"address": info.address})
+    else:
+        confirm = await flow.async_step_bluetooth(info)
+    assert confirm["step_id"] == "confirm"
+    account = await flow.async_step_confirm({})
+    assert account["step_id"] == "scene_account"
+    assert account["data_schema"]({}) == {}
+    assert set(account["data_schema"].schema) == {"email", "password", "api_key"}
+    assert "govee_device_id" not in account["data_schema"].schema
+    result = await flow.async_step_scene_account({})
+    assert result["type"] == "create_entry"
+    assert result["data"] == {"address": info.address, "model": "H702A"}
+    assert result["options"] == {}
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("choice", [{"govee_device_id": "deck-id"}, {}])
+async def test_h702a_setup_picks_account_device_or_skips(flow, monkeypatch, choice):
+    lookup = AsyncMock(return_value={"deck-id": "Deck lights"})
+    monkeypatch.setattr(config_flow, "async_find_h702a_devices", lookup)
+    await flow.async_step_bluetooth(advertisement("AA:BB:CC:DD:EE:01", name="GVH702A"))
+    await flow.async_step_confirm({})
+    picker = await flow.async_step_scene_account({"api_key": " key "})
+    lookup.assert_awaited_once_with(flow.hass, account_token="", api_key="key")
+    assert picker["step_id"] == "cloud_device"
+    assert (await flow.async_step_cloud_device({"govee_device_id": "unlisted"}))[
+        "errors"
+    ] == {"govee_device_id": "cloud_device_missing"}
+    result = await flow.async_step_cloud_device(choice)
+    assert result["type"] == "create_entry"
+    assert result["options"] == ({"api_key": "key", **choice} if choice else {})
+    assert "api_key" not in result["data"]
+
+
+async def test_h702a_setup_can_fall_back_to_local_after_account_lookup_error(
+    flow, monkeypatch
+):
+    lookup = AsyncMock(side_effect=ValueError)
+    monkeypatch.setattr(config_flow, "async_find_h702a_devices", lookup)
+    await flow.async_step_bluetooth(advertisement("AA:BB:CC:DD:EE:01", name="GVH702A"))
+    await flow.async_step_confirm({})
+    result = await flow.async_step_scene_account({"api_key": "key"})
+    assert result["errors"] == {"base": "cloud_devices_unavailable"}
+    assert (await flow.async_step_scene_account({}))["options"] == {}
+
+
+async def test_h702a_optional_login_retries_code_and_stores_only_tokens(
+    flow, monkeypatch
+):
+    credentials = GoveeAccountCredentials("access", "client", "refresh", 1796678440)
+    login = AsyncMock(
+        side_effect=[
+            GoveeVerificationRequiredError,
+            GoveeVerificationRequiredError,
+            credentials,
+        ]
+    )
+    send_code = AsyncMock()
+    client = type(
+        "AccountClient", (), {"login": login, "request_verification": send_code}
+    )
+    monkeypatch.setattr(config_flow, "GoveeAccountLogin", client)
+    lookup = AsyncMock(side_effect=[ValueError, {"listed": "Deck"}])
+    monkeypatch.setattr(config_flow, "async_find_h702a_devices", lookup)
+    flow.context = {"source": "bluetooth"}
+    await flow.async_step_bluetooth(advertisement("AA:BB:CC:DD:EE:01", name="H702A"))
+
+    await flow.async_step_confirm({})
+    incomplete = await flow.async_step_scene_account({"email": "user@example.com"})
+    assert incomplete["errors"] == {"password": "password_required"}
+    login.assert_not_awaited()
+    verify = await flow.async_step_scene_account(
+        {"api_key": "key", "email": "user@example.com", "password": "password"}
+    )
+    assert verify["step_id"] == "account_verify"
+    send_code.assert_awaited_once_with("user@example.com")
+    bad_code = await flow.async_step_account_verify({"code": "000000"})
+    assert bad_code["errors"] == {"code": "invalid_verification_code"}
+    lookup.assert_not_awaited()
+    assert (await flow.async_step_account_verify({"code": "012345"}))[
+        "step_id"
+    ] == "account_devices"
+    login.assert_awaited_with("user@example.com", "password", code="012345")
+    assert (await flow.async_step_account_devices({}))["step_id"] == "cloud_device"
+    lookup.assert_awaited_with(
+        flow.hass, account_token="access", api_key="", client_id="client"
+    )
+    result = await flow.async_step_cloud_device({"govee_device_id": "listed"})
+    assert result["options"] == {
+        "api_key": "key",
+        "account_token": "access",
+        "account_refresh_token": "refresh",
+        "account_expires_at": 1796678440,
+        "client_id": "client",
+        "managed_account": True,
+        "govee_device_id": "listed",
+    }

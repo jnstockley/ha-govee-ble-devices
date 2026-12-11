@@ -99,7 +99,8 @@ def validate(tag: str | None = None, install_requirement: bool = False) -> str:
                 (
                     "from govee_ble_client import "
                     "ConnectionStrategy, GattConnection, H5179Profile, H7102Client, "
-                    "H7102Profile, H7126Profile; "
+                    "H7102Profile, H7126Profile, H702AClient, H702AProfile, "
+                    "fetch_h702a_diy_scenes, parse_h702a_scenes; "
                     "from inspect import signature; "
                     "assert {'connector', 'device_resolver', 'services'} "
                     "<= signature(GattConnection).parameters.keys()"

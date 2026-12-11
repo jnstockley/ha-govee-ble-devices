@@ -9,6 +9,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import GoveeBLECoordinator
 from .entity import GoveeBLECustomEntity, GoveeBLEEntity
+from .light_settings import H702AScheduleSwitch
 
 
 async def async_setup_entry(
@@ -16,6 +17,18 @@ async def async_setup_entry(
 ) -> None:
     """Add a panel display switch for controllable models."""
     coordinator: GoveeBLECoordinator = entry.runtime_data
+    if coordinator.model == "H702A":
+        async_add_entities(
+            [
+                *(
+                    H702AScheduleSwitch(coordinator, "timer_slots", slot)
+                    for slot in range(4)
+                ),
+                H702AScheduleSwitch(coordinator, "sleep_settings"),
+                H702AScheduleSwitch(coordinator, "wake_settings"),
+            ]
+        )
+        return
     if coordinator.model in ("H7102", "H7126"):
         entities: list[SwitchEntity] = [GoveeBLEDisplaySwitch(coordinator)]
         if coordinator.custom_editor is not None and coordinator.model == "H7102":

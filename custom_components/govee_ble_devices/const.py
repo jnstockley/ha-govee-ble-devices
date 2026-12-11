@@ -1,9 +1,23 @@
 """Constants for the Govee BLE integration."""
 
 DOMAIN = "govee_ble_devices"
-SUPPORTED_MODELS = ("H5179", "H7102", "H7126")
+CONFIG_ENTRY_MINOR_VERSION = 3
+SUPPORTED_MODELS = ("H5179", "H702A", "H7102", "H7126")
 CONF_MODEL = "model"
 CONF_POLL_INTERVAL = "poll_interval"
 DEFAULT_POLL_INTERVAL = 90
 MIN_POLL_INTERVAL = 5
 MAX_POLL_INTERVAL = 3600
+CONF_SCENE_SYNC = "scene_sync"
+DEFAULT_SCENE_SYNC = True
+CONF_SCENE_INTERVAL = "scene_poll_interval"
+CONF_GOVEE_DEVICE_ID = "govee_device_id"
+CONF_API_KEY = "api_key"
+CONF_ACCOUNT_TOKEN = "account_token"
+CONF_CLIENT_ID = "client_id"
+CONF_ACCOUNT_REFRESH_TOKEN = "account_refresh_token"
+CONF_ACCOUNT_EXPIRES_AT = "account_expires_at"
+CONF_MANAGED_ACCOUNT = "managed_account"
+DEFAULT_SCENE_INTERVAL = 1440
+MIN_SCENE_INTERVAL = 5
+MAX_SCENE_INTERVAL = 10080
